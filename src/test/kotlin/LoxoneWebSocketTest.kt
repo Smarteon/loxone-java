@@ -16,9 +16,11 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import strikt.api.expectCatching
 import strikt.api.expectThat
 import strikt.api.expectThrows
 import strikt.assertions.isEqualTo
+import strikt.assertions.isSuccess
 import strikt.assertions.isTrue
 import java.lang.Thread.sleep
 import java.security.Security
@@ -86,6 +88,14 @@ class LoxoneWebSocketTest {
         sleep(2100)
 
         verify(exactly = 2) { authMock.isInitialized }
+    }
+
+    @Test
+    fun `should not auto restart after close`() {
+        loxoneWebSocket.isAutoRestart = true
+        loxoneWebSocket.close()
+
+        expectCatching { loxoneWebSocket.autoRestart() }.isSuccess()
     }
 
     @Test

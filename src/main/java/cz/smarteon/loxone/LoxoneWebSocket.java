@@ -409,7 +409,8 @@ public class LoxoneWebSocket {
     }
 
     void autoRestart() {
-        if (autoRestart) {
+        // the scheduler is shut down by deliberate close(), there is nothing to restart then
+        if (autoRestart && !scheduler.isShutdown()) {
             final int rateSeconds = (retries + 1) * authTimeoutSeconds + 1;
             LOG.info("Scheduling automatic web socket restart in " + rateSeconds + " seconds");
             autoRestartFuture = scheduler

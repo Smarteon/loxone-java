@@ -5,6 +5,7 @@ import cz.smarteon.loxone.message.MessageKind;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.framing.CloseFrame;
 import org.java_websocket.handshake.ServerHandshake;
+import org.jetbrains.annotations.TestOnly;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -44,6 +45,7 @@ class LoxoneWebsocketClient extends WebSocketClient {
     private ScheduledFuture keepAliveFuture;
 
     private AtomicBoolean onClosedCalled = new AtomicBoolean(false);
+    private volatile boolean keepAliveTimedOut;
 
     /**
      * Creates new instance.
@@ -51,14 +53,20 @@ class LoxoneWebsocketClient extends WebSocketClient {
      * @param uri websocket URI to connect to
      */
     LoxoneWebsocketClient(final LoxoneWebSocket ws, final URI uri) {
+        this(ws, uri, KEEP_ALIVE_RESPONSE_TIMEOUT_SECONDS);
+    }
+
+    @TestOnly
+    LoxoneWebsocketClient(final LoxoneWebSocket ws, final URI uri, final int keepAliveResponseTimeoutSeconds) {
         super(uri);
         this.ws = requireNonNull(ws);
         this.keepAliveTask = () -> {
             LoxoneWebsocketClient.this.ws.sendInternal(KEEP_ALIVE);
             keepAliveLatch = new CountDownLatch(1);
             try {
-                if (!keepAliveLatch.await(KEEP_ALIVE_RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                if (!keepAliveLatch.await(keepAliveResponseTimeoutSeconds, TimeUnit.SECONDS)) {
                     LOG.info("Keepalive response not received within timeout, closing connection");
+                    keepAliveTimedOut = true;
                     LoxoneWebsocketClient.this.ws.closeWebSocket();
                 }
             } catch (InterruptedException e) {
@@ -135,9 +143,11 @@ class LoxoneWebsocketClient extends WebSocketClient {
             ws.connectionClosed(code, remote);
             // Reconnect not only on remote close, but also on an abnormal *local* close (code 1006),
             // which is how Java-WebSocket reports a lost connection (e.g. the miniserver stops
-            // answering pings/pongs). A deliberate LoxoneWebSocket.close() produces a NORMAL (1000)
-            // local close, so it is intentionally excluded and won't trigger a restart.
-            if (code != CloseFrame.NEVER_CONNECTED && (remote || code == CloseFrame.ABNORMAL_CLOSE)) {
+            // answering pings/pongs), and when we closed the connection ourselves because of the keepalive
+            // timeout. The latter is a NORMAL (1000) local close, same as a deliberate LoxoneWebSocket.close(),
+            // which is intentionally excluded and won't trigger a restart.
+            if (code != CloseFrame.NEVER_CONNECTED
+                    && (remote || code == CloseFrame.ABNORMAL_CLOSE || keepAliveTimedOut)) {
                 ws.autoRestart();
             }
         }

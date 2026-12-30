@@ -1,6 +1,8 @@
 package cz.smarteon.loxone
 
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import org.java_websocket.framing.CloseFrame
 import org.junit.jupiter.api.BeforeEach
@@ -9,6 +11,7 @@ import strikt.api.expectCatching
 import strikt.assertions.isSuccess
 import java.net.URI
 import java.nio.ByteBuffer
+import java.util.concurrent.ScheduledExecutorService
 
 class LoxoneWebsocketClientTest {
     private lateinit var client: LoxoneWebsocketClient
@@ -49,5 +52,23 @@ class LoxoneWebsocketClientTest {
 
         verify { webSocket.connectionClosed(CloseFrame.NORMAL, false) }
         verify(exactly = 0) { webSocket.autoRestart() }
+    }
+
+    @Test
+    fun `should auto-restart when closed because of keepalive timeout`() {
+        val keepAliveTask = slot<Runnable>()
+        val scheduler = mockk<ScheduledExecutorService>(relaxed = true) {
+            every { scheduleAtFixedRate(capture(keepAliveTask), any(), any(), any()) } returns mockk(relaxed = true)
+        }
+        every { webSocket.scheduler } returns scheduler
+        client = LoxoneWebsocketClient(webSocket, URI.create(""), 0)
+        // closing the web socket ends up as a NORMAL local close, same as the deliberate one
+        every { webSocket.closeWebSocket() } answers { client.onClose(CloseFrame.NORMAL, "", false) }
+
+        client.onOpen(mockk(relaxed = true))
+        keepAliveTask.captured.run()
+
+        verify { webSocket.connectionClosed(CloseFrame.NORMAL, false) }
+        verify(exactly = 1) { webSocket.autoRestart() }
     }
 }
